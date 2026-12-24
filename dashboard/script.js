@@ -217,7 +217,8 @@ const CANON_ALIASES = {
   'designing engaging moodle quizzes using multimedia': 'design moodle quizzes using multimedia',
   'beyond mcqs: designing engaging moodle quizzes using multimedia': 'beyond mcqs: design moodle quizzes using multimedia',
   'emc - 3 create assessments and quizzes': 'emc 3 - create assessments and quizzes',
-  'emc 4 - manage student grades': 'emc 4 - manage students grades and progress'   // shorter title used by the New Faculty offering
+  'emc 4 - manage student grades': 'emc 4 - manage students grades and progress',   // shorter title used by the New Faculty offering
+  'emc 5 - create interactive activities - instructor approved badge': 'emc 5 - create interactive activities'   // Instructor Approved variant of EMC 5
 };
 function canon(n) {
   let k = tidyName(n).toLowerCase().replace(/\u2011|\u2010/g, '-');
@@ -352,7 +353,10 @@ function buildModel(rows) {
       if (p.college === UNMAPPED_COLLEGE) notes.unmappedColleges.set(p.collegeRaw, (notes.unmappedColleges.get(p.collegeRaw) || 0) + 1);
       people.set(email, p);
     }
-    if (NEWFAC_RE.test(String(r.course || ''))) p.newFaculty = true;
+    // New faculty = more badges from New Faculty course offerings than EMC badges from regular offerings.
+    // (Someone who completed EMC 1-4 in the regular offering and only EMC 5 in the New Faculty offering is not new faculty.)
+    if (NEWFAC_RE.test(String(r.course || ''))) p.nfBadges = (p.nfBadges || 0) + 1;
+    else if (/^\s*emc\s*[1-5]\b/i.test(rawName)) p.otherEmc = (p.otherEmc || 0) + 1;
     if (!p.empId && r.empId != null && String(r.empId).trim()) p.empId = String(r.empId).trim();
     const date = parseDate(r.date);
     const start = r.start ? parseDate(r.start) : null;
@@ -503,6 +507,7 @@ function evaluate(p, badgeList) {
 function runAnalyses() {
   const out = [];
   S.people.forEach(p => {
+    p.newFaculty = (p.nfBadges || 0) > (p.otherEmc || 0);
     let list = Array.from(p.badges.values());
     list = list.filter(b => b.date ? academicYear(b.date) === S.year : S.year === latestYear());   // undated badges sit in the latest year
     if (!list.length) return;

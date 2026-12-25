@@ -314,3 +314,6 @@ details.data-alt summary { cursor: pointer; color: var(--primary); font-weight: 
 .email-dialog .erow { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
 .email-dialog .ek { width: 62px; font-weight: 600; flex: none; }
 .email-dialog .ev { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+.cmp-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.cmp-head .actions { margin: 0; }

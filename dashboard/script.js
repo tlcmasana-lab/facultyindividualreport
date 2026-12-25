@@ -506,8 +506,9 @@ function evaluate(p, badgeList) {
 
 function runAnalyses() {
   const out = [];
+  const nfRoster = nfEmailSet();
   S.people.forEach(p => {
-    p.newFaculty = (p.nfBadges || 0) > (p.otherEmc || 0);
+    p.newFaculty = (p.nfBadges || 0) > (p.otherEmc || 0) || nfRoster.has(p.email);
     let list = Array.from(p.badges.values());
     list = list.filter(b => b.date ? academicYear(b.date) === S.year : S.year === latestYear());   // undated badges sit in the latest year
     if (!list.length) return;
@@ -905,6 +906,7 @@ function renderCollege() {
       <button class="btn btn-primary" type="button" data-act="college-pdf">Export PDF</button>
       <button class="btn" type="button" data-act="college-xlsx">Export Excel</button>
       <button class="btn" type="button" data-act="college-email" title="Email each faculty member in this list their own PD report (PDF attached) from your Outlook account.">Email reports to this list</button>
+      <button class="btn" type="button" data-act="nf-pdf" title="One PDF per college for new faculty: what each person has completed and what is still pending (ZIP when All colleges is selected).">New faculty reports (PDF)</button>
       <button class="btn" type="button" data-act="portal-build" title="Creates one HTML page for faculty: they type their own email address and see only their own missing requirements or completion message. Publish the file once (for example on a Moodle page or SharePoint).">Create faculty self-service page</button>
       <button class="btn" type="button" data-act="silver-xlsx" title="Excel list of Silver achievers: name, email, college, Silver badge, the course it came from, award date and Bronze route. Follows the College filter.">Silver achievers (Excel)</button>
       <button class="btn" type="button" data-act="bronze-xlsx" title="Excel list of Bronze achievers: name, email, college, badges, and whether Bronze came from EMC 1-5 or 6 + 1. Follows the College filter.">Bronze achievers (Excel)</button>
@@ -913,8 +915,8 @@ function renderCollege() {
     </div>
     <div class="grid g5">
       ${kpi('Total faculty', list.length, 'In the report, current filters')}
-      ${tc.bronze ? kpi('Bronze achievers', tc.bronze, 'Highest tier is Bronze', 'tier-bronze') : ''}
-      ${tc.silver ? kpi('Silver achievers', tc.silver, 'Highest tier is Silver', 'tier-silver') : ''}
+      ${tc.bronze ? kpi('Bronze achievers', tc.bronze, '', 'tier-bronze') : ''}
+      ${tc.silver ? kpi('Silver achievers', tc.silver, '', 'tier-silver') : ''}
       ${tc.none - list.filter(a => a.p.newFaculty && a.tier === 'none').length ? kpi('In progress', tc.none - list.filter(a => a.p.newFaculty && a.tier === 'none').length, 'Bronze not yet met') : ''}
       ${S.attendance ? (() => { const at = attendanceSummary(list); return kpi('Attended a session', at.total, `${at.inReport} in this list${at.noBadge ? ', ' + at.noBadge + ' with no badge yet' : ''}`); })() : ''}
       ${list.filter(a => a.p.newFaculty).length ? kpi('New faculty', list.filter(a => a.p.newFaculty).length, 'Not eligible for Bronze') : ''}
@@ -930,8 +932,10 @@ function renderCollege() {
     <div class="grid g2"><div class="card">${leaderboardPeople(list)}</div><div class="card">${leaderboardGroups(byGroup, groupLabel)}</div></div>
     ${bronzeReportHtml(list)}
     <h2 class="section-title">Insights</h2>
-    <div class="grid g3">${insightCard('strength', 'Strengths', ins.strengths)}${insightCard('gap', 'Gaps', ins.gaps)}${insightCard('rec', 'Recommendations', ins.recs)}</div>`;
+    <div class="grid g3">${insightCard('strength', 'Strengths', ins.strengths)}${insightCard('gap', 'Gaps', ins.gaps)}${insightCard('rec', 'Recommendations', ins.recs)}</div>
+    ${comparisonSectionHtml()}`;
   drawCharts('ch-c', collegeCharts(list, tc));
+  drawComparisonCharts();
 }
 
 /* ==========================================================================
@@ -1619,6 +1623,11 @@ async function portalKey(email, saltB64, empId) {
 }
 function portalRecord(a) {
   const b = a.bronze; const fmt = d => d ? fmtDate(d) : '';
+  if (a.p.newFaculty && nfEmailSet().has(a.p.email)) {          // new faculty: programme progress only, no tier information
+    const ent = newFacultyRoster().find(e => e.email === a.p.email); const pr = nfProgress(ent);
+    return { kind: 'nf', name: ent.name, college: ent.college, done: pr.done, total: pr.total, status: nfStatusText(pr), deadline: NF_DEADLINE_TEXT, left: nfDeadlineText(pr),
+      reqs: pr.reqs.map(r => ({ name: r.name, done: r.done, date: r.date ? fmt(r.date) : '', count: r.count, of: r.of, children: r.children ? r.children.map(k => ({ name: k.name, done: k.done, date: k.date ? fmt(k.date) : '' })) : null })), year: yearText(), generated: genDate() };
+  }
   return {
     name: (latinOnly(a.p.name) || a.p.name).replace(/\s+[.\-]+$/, ''), college: a.p.college, tier: a.tier, newFaculty: !!b.notEligible, bronzeEarned: !!b.earned, via: b.via || '',
     progress: bronzeProgressText(a), breakdown: bronzeBreakdown(a), need: BRONZE_NEED, discipline: b.disciplineCount || 0, silver: !!a.silver.earned,
@@ -1714,7 +1723,26 @@ async function lookup(){
 function getLock(){try{return localStorage.getItem('au-pd-lock')||''}catch(e){return ''}}
 function setLock(v){try{localStorage.setItem('au-pd-lock',v)}catch(e){}}
 function resetForm(){el('out').innerHTML='';el('em').value='';el('err').innerHTML='';el('em').focus()}
+function showNF(r){
+  var h='',nm=esc(r.name),pct=Math.round(r.done/r.total*100);
+  if(r.done===r.total)h+='<div class="banner b-silver" style="background:#e9f6ee;border-color:#8fcca3;border-left-color:#1b7a3a"><b>Congratulations, '+nm+'!</b><br>You have completed all the new faculty professional development requirements.</div>';
+  else h+='<div class="banner b-prog"><b>Hello '+nm+',</b><br>Here is your new faculty professional development progress. Please complete all requirements on or before <b>'+esc(r.deadline)+'</b>. '+esc(r.left)+'.</div>';
+  h+='<div class="card"><h2>Your progress</h2><div><b>'+r.done+' of '+r.total+' requirements completed</b></div><div class="bar"><i style="width:'+pct+'%"></i></div></div>';
+  var doneL=[],todoL=[];
+  r.reqs.forEach(function(q){
+    if(q.done)doneL.push('<li><span class="ok">&#10003;</span> '+esc(q.name)+(q.date?' <span class="muted">('+esc(q.date)+')</span>':'')+'</li>');
+    else if(q.children){var left=q.children.filter(function(k){return !k.done}).map(function(k){return esc(k.name.split(' - ')[0])}).join(', ');todoL.push('<li><span class="todo">&#9675;</span> '+esc(q.name)+': '+q.count+' of '+q.of+' courses completed. Still needed: '+left+'</li>')}
+    else todoL.push('<li><span class="todo">&#9675;</span> '+esc(q.name)+'</li>');
+    if(q.children&&!q.done)q.children.forEach(function(k){if(k.done)doneL.push('<li><span class="ok">&#10003;</span> '+esc(k.name)+(k.date?' <span class="muted">('+esc(k.date)+')</span>':'')+'</li>')});
+  });
+  h+='<div class="card"><h2>Completed</h2>'+(doneL.length?'<ul style="list-style:none;padding-left:0">'+doneL.join('')+'</ul>':'<p>Nothing completed yet.</p>')+'</div>';
+  h+='<div class="card"><h2>Still pending</h2>'+(todoL.length?'<ul style="list-style:none;padding-left:0">'+todoL.join('')+'</ul>':'<p class="ok">All requirements are completed.</p>')+'</div>';
+  h+='<p class="muted">'+esc(r.college)+' &middot; Report generated '+esc(r.generated)+'. If an activity you completed is not shown, please contact the Teaching &amp; Learning Center.</p>';
+  h+='<div class="noprint"><button class="btn" onclick="window.print()">Save or print my report (PDF)</button></div>';
+  el('out').innerHTML=h;
+}
 function show(r){
+  if(r.kind==='nf'){showNF(r);return}
   var h='',nm=esc(r.name);
   if(r.tier==='silver')h+='<div class="banner b-silver"><b>Congratulations, '+nm+'!</b><br>You have achieved the <b>Silver Tier</b> of the AU Faculty Professional Development Framework. Thank you for your commitment to teaching and learning.</div>';
   else if(r.tier==='bronze')h+='<div class="banner b-bronze"><b>Congratulations, '+nm+'!</b><br>You have achieved the <b>Bronze Tier</b> of the AU Faculty Professional Development Framework'+(r.via==='emc'?', by completing all five Essentials of Moodle Certificate courses':'')+'. To continue towards Silver Tier, please submit an application example with a reflective statement to the Teaching &amp; Learning Center.</div>';
@@ -1737,6 +1765,248 @@ function show(r){
 }
 el('go').addEventListener('click',lookup);['em','eid'].forEach(function(i){el(i).addEventListener('keydown',function(e){if(e.key==='Enter')lookup()})});
 </script></body></html>`;
+/* ==========================================================================
+   NEW FACULTY PROGRAMME (Teaching at AU): separate reports for new faculty. No Bronze or Silver information is shown for them.
+   Edit NEW_FACULTY_ROSTER to add or remove people (English names, as they appear in the reports).
+   ========================================================================== */
+const NEW_FACULTY_ROSTER = ['Abbas Ramdani', 'Ali Erhama Alshuweihi', 'Asad Asad', 'Bonita Fournier', 'Dorsaf Arfaoui', 'Habiba Kapaya', 'Hala Nassar Hussein', 'Hamed Hussein', 'Jawdat Al Ebraheem', 'Lama Abu Moeilak', 'Lovely Annamma', 'Mariam Elsheikh', 'Mohammad Khasawneh', 'Mohammed Mousa', 'Prathap Suganthirababu', 'Saeed Hussein', 'Shirali Kadyrov', 'Tarik Abdelrheem', 'Wafa Almazrouei', 'Zakarea Al Shara', 'Ziad Baydoun', 'Zuhier Alakayleh', 'Ghiath Mahmoud', 'Mohamed Elsayed Mohamed'];
+const NF_DEADLINE = new Date(2027, 6, 31);     // 31 July 2027
+const NF_DEADLINE_TEXT = '31 July 2027';
+const NF_REQS = [
+  { id: 'emc', name: 'Essentials of Moodle Certification (EMC 1 to EMC 5)', emc: true },
+  { id: 'dec', name: 'DEC Certificate in AI for Higher Education', test: b => /dec certificate in ai for higher education/i.test(b.name) && !/leaders/i.test(b.name) },
+  { id: 'nearpod', name: 'Nearpod Essentials: Build Your First Interactive Lesson', test: b => /^nearpod essentials/i.test(b.name) },
+  { id: 'heart', name: 'The Heart of Teaching: Reflective Practice in Teaching and Learning', test: b => /the heart of teaching/i.test(b.name) },
+  { id: 'scalable', name: 'The Scalable Blueprint: Designing Engaging Learning Experiences at Every Level', test: b => /the scalable blueprint/i.test(b.name) },
+  { id: 'peer', name: 'Peer Observation for Development', test: b => /peer observation/i.test(b.name) }
+];
+const NF_EMC_NAMES = ['EMC 1 - Introduction to Moodle', 'EMC 2 - Create and Manage Content', 'EMC 3 - Create Assessments and Quizzes', 'EMC 4 - Manage Students Grades and Progress', 'EMC 5 - Create Interactive Activities'];
+function nfTokens(name) { return latinOnly(name).toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w && !/^(dr|prof|professor|mr|mrs|ms|eng)$/.test(w)); }
+function nfNameMatches(rosterName, candidate) {
+  const need = nfTokens(rosterName), have = nfTokens(candidate); if (!need.length) return 0;
+  const pool = have.slice();
+  for (const t of need) { const i = pool.indexOf(t); if (i < 0) return 0; pool.splice(i, 1); }
+  return 1 + 1 / (1 + pool.length);        // fewer unmatched words = better match
+}
+function newFacultyRoster() {
+  const out = []; const people = Array.from(S.people.values());
+  NEW_FACULTY_ROSTER.forEach(rn => {
+    let best = null, score = 0;
+    people.forEach(p => { const sc = nfNameMatches(rn, p.name); if (sc > score) { score = sc; best = p; } });
+    if (best) { out.push({ rosterName: rn, email: best.email, name: (latinOnly(best.name) || rn).replace(/\s+[.\-]+$/, ''), college: best.college, p: best, empId: best.empId || '' }); return; }
+    let att = null; score = 0;
+    ((S.attendance && S.attendance.rows) || []).forEach(r => { const sc = nfNameMatches(rn, r.name); if (sc > score) { score = sc; att = r; } });
+    out.push(att ? { rosterName: rn, email: att.email, name: (latinOnly(att.name) || rn).replace(/\s+[.\-]+$/, ''), college: (att.collegeClean && att.collegeClean !== UNMAPPED_COLLEGE ? att.collegeClean : att.college) || 'Not specified', p: S.people.get(att.email) || null, empId: '' }
+      : { rosterName: rn, email: '', name: rn, college: 'Not specified', p: null, empId: '', unmatched: true });
+  });
+  return out;
+}
+function nfEmailSet() { return new Set(newFacultyRoster().filter(e => e.p).map(e => e.email)); }
+function nfProgress(entry) {
+  const badges = entry.p ? Array.from(entry.p.badges.values()) : [];
+  const reqs = NF_REQS.map(rq => {
+    if (rq.emc) {
+      const kids = NF_EMC_NAMES.map((n, i) => { const b = badges.find(x => x.key === EMC_KEYS[i]); return { name: n, done: !!b, date: b && b.date }; });
+      const n = kids.filter(k => k.done).length; const dates = kids.map(k => k.date).filter(Boolean);
+      return { id: rq.id, name: rq.name, done: n === 5, count: n, of: 5, date: n === 5 && dates.length ? new Date(Math.max.apply(null, dates)) : null, children: kids };
+    }
+    const b = badges.find(rq.test);
+    return { id: rq.id, name: rq.name, done: !!b, date: b && b.date, badge: b ? b.name : '' };
+  });
+  const done = reqs.filter(r => r.done).length; const days = Math.ceil((NF_DEADLINE - new Date()) / 86400000);
+  return { reqs, done, total: reqs.length, complete: done === reqs.length, started: done > 0 || reqs[0].count > 0, daysLeft: days };
+}
+function nfStatusText(pr) { return pr.complete ? 'Completed all requirements' : pr.started ? 'In progress' : 'Not started'; }
+function nfDeadlineText(pr) { return pr.complete ? '' : (pr.daysLeft >= 0 ? `${pr.daysLeft} days remaining until ${NF_DEADLINE_TEXT}` : `The deadline of ${NF_DEADLINE_TEXT} has passed`); }
+
+/* ---- tiny ZIP writer (store, no compression) so several PDFs can be downloaded in one file ---- */
+function crc32(buf) { let c, crc = -1; if (!crc32.t) { crc32.t = []; for (let n = 0; n < 256; n++) { c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; crc32.t[n] = c; } } for (let i = 0; i < buf.length; i++) crc = crc32.t[(crc ^ buf[i]) & 255] ^ (crc >>> 8); return (crc ^ -1) >>> 0; }
+function zipStore(files) {      // files: [{name, data:Uint8Array}]
+  const enc = new TextEncoder(); const parts = []; const cen = []; let off = 0;
+  const u16 = v => [v & 255, (v >>> 8) & 255], u32 = v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+  files.forEach(f => {
+    const nm = enc.encode(f.name), crc = crc32(f.data), sz = f.data.length;
+    const lh = new Uint8Array([0x50, 0x4b, 3, 4, 20, 0, 0, 8, 0, 0, 0, 0, 0x21, 0, ...u32(crc), ...u32(sz), ...u32(sz), ...u16(nm.length), 0, 0, ...nm]);
+    parts.push(lh, f.data);
+    cen.push(new Uint8Array([0x50, 0x4b, 1, 2, 20, 0, 20, 0, 0, 8, 0, 0, 0, 0, 0x21, 0, ...u32(crc), ...u32(sz), ...u32(sz), ...u16(nm.length), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...u32(off), ...nm]));
+    off += lh.length + sz;
+  });
+  const cdSize = cen.reduce((t, c) => t + c.length, 0);
+  const end = new Uint8Array([0x50, 0x4b, 5, 6, 0, 0, 0, 0, ...u16(files.length), ...u16(files.length), ...u32(cdSize), ...u32(off), 0, 0]);
+  return new Blob([...parts, ...cen, end], { type: 'application/zip' });
+}
+
+/* ---- element -> A4 PDF pages (header bar on pages 2+, footer on all). Used by the New Faculty report. ---- */
+async function nfElementToPdf(el, headerLeft, headerRight) {
+  const SCALE = 1.5; const rootTop = el.getBoundingClientRect().top;
+  const rects = sel => Array.from(el.querySelectorAll(sel)).map(b => { const r = b.getBoundingClientRect(); return [r.top - rootTop, r.bottom - rootTop]; });
+  const blocks = rects('.cp-block'), rowsB = rects('.nf-row');
+  const breaks = blocks.map(b => b[1]).concat(rowsB.map(r => r[1]));
+  const canvas = await window.html2canvas(el, { scale: SCALE, backgroundColor: '#ffffff', windowWidth: 1100, useCORS: true, logging: false });
+  const { jsPDF } = window.jspdf; const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const W = 595, H = 842, M = 22, TOP = 34, BOT = 30;
+  const pxPerPt = (canvas.width / SCALE) / (W - 2 * M); const availPx = (H - TOP - BOT) * pxPerPt; const totalPx = canvas.height / SCALE;
+  const safe = b => !blocks.some(([t, e]) => b > t + 2 && b < e - 2 && !rowsB.some(([rt, re]) => Math.abs(re - b) < 2));
+  const pages = []; let pos = 0;
+  while (pos < totalPx - 1) {
+    let end = Math.min(totalPx, pos + availPx);
+    if (end < totalPx) { const ok = breaks.filter(b => b > pos + availPx * 0.25 && b <= end + 0.5 && safe(b)); if (ok.length) end = Math.max.apply(null, ok); }
+    pages.push([pos, end]); pos = end;
+  }
+  pages.forEach(([a, b], i) => {
+    if (i) doc.addPage();
+    const top = i ? TOP : 14; const h = Math.max(1, Math.round((b - a) * SCALE));
+    const tmp = document.createElement('canvas'); tmp.width = canvas.width; tmp.height = h;
+    const cx = tmp.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, tmp.width, h); cx.drawImage(canvas, 0, Math.round(a * SCALE), canvas.width, h, 0, 0, canvas.width, h);
+    doc.addImage(tmp.toDataURL('image/jpeg', 0.93), 'JPEG', M, top, W - 2 * M, (b - a) / pxPerPt);
+    if (i) { doc.setFillColor(10, 61, 98); doc.rect(0, 0, W, 24, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text(headerLeft, M, 16); doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(headerRight, W - M, 16, { align: 'right' }); }
+    doc.setTextColor(90, 105, 120); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.text('Generated ' + genDate() + '  |  Ajman University Teaching & Learning Center', M, H - 14); doc.text('Page ' + (i + 1) + ' of ' + pages.length, W - M, H - 14, { align: 'right' });
+  });
+  return doc;
+}
+function nfCollegeElement(college, entries) {
+  const prs = entries.map(e => ({ e, pr: nfProgress(e) }));
+  const nDone = prs.filter(x => x.pr.complete).length, nProg = prs.filter(x => !x.pr.complete && x.pr.started).length, nNot = prs.filter(x => !x.pr.started).length;
+  const tick = d => d ? '<b style="color:#1b7a3a;font-size:15px">\u2713</b>' : '<span style="color:#b9c4cf">\u2013</span>';
+  const matrix = cpdfTable(['Faculty member', 'EMC 1\u20135', 'DEC AI', 'Nearpod', 'Heart of Teaching', 'Scalable Blueprint', 'Peer Observation', 'Completed'],
+    prs.map(({ e, pr }) => [esc(e.name)].concat(pr.reqs.map(r => r.id === 'emc' ? (r.done ? tick(true) : `<span style="color:${r.count ? '#a45a00' : '#b9c4cf'};font-weight:700">${r.count}/5</span>`) : tick(r.done))).concat([`<b>${pr.done} of ${pr.total}</b>`])),
+    { dirCol: 0 }).replace(/<tr>(?!<th)/g, '<tr class="nf-row">');
+  const indiv = prs.map(({ e, pr }) => {
+    const col = pr.complete ? '#1b7a3a' : pr.started ? '#0a5c8c' : '#6b7c8c', bg = pr.complete ? '#e9f6ee' : pr.started ? '#e8f3fb' : '#f3f6f9';
+    const doneL = pr.reqs.filter(r => r.done).map(r => `<li style="margin:3px 0"><b style="color:#1b7a3a">\u2713</b> ${esc(r.name)}${r.date ? ` <span style="color:${CPDF.muted}">(${esc(fmtDate(r.date))})</span>` : ''}</li>`);
+    pr.reqs.filter(r => r.id === 'emc' && !r.done && r.count).forEach(r => r.children.filter(k => k.done).forEach(k => doneL.push(`<li style="margin:3px 0"><b style="color:#1b7a3a">\u2713</b> ${esc(k.name)}${k.date ? ` <span style="color:${CPDF.muted}">(${esc(fmtDate(k.date))})</span>` : ''}</li>`)));
+    const todoL = pr.reqs.filter(r => !r.done).map(r => r.id === 'emc' ? `<li style="margin:3px 0"><b style="color:#a45a00">\u25CB</b> ${esc(r.name)}: ${r.count} of 5 courses completed. Still needed: ${esc(r.children.filter(k => !k.done).map(k => k.name.split(' - ')[0]).join(', '))}</li>` : `<li style="margin:3px 0"><b style="color:#a45a00">\u25CB</b> ${esc(r.name)}</li>`);
+    return `<div class="cp-block" style="border:1px solid ${CPDF.line};border-left:6px solid ${col};border-radius:8px;padding:12px 16px;margin:0 0 12px;background:#fff">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><div style="font-size:16px;font-weight:800;color:${CPDF.navy}">${esc(e.name)}</div><div style="background:${bg};color:${col};font-weight:700;font-size:12px;padding:3px 10px;border-radius:12px">${esc(nfStatusText(pr))} \u00b7 ${pr.done} of ${pr.total}</div></div>
+      <div style="font-size:12px;color:${CPDF.muted};margin:2px 0 8px">${esc(e.college)}${pr.complete ? '' : ' \u00b7 ' + esc(nfDeadlineText(pr))}</div>
+      <div style="display:flex;gap:18px"><div style="flex:1"><div style="font-weight:700;font-size:13px;color:#1b7a3a;margin-bottom:2px">Completed</div>${doneL.length ? `<ul style="margin:0;padding-left:4px;list-style:none;font-size:12px;line-height:1.4">${doneL.join('')}</ul>` : `<div style="font-size:12px;color:${CPDF.muted}">Nothing completed yet.</div>`}</div>
+      <div style="flex:1"><div style="font-weight:700;font-size:13px;color:#a45a00;margin-bottom:2px">Still pending</div>${todoL.length ? `<ul style="margin:0;padding-left:4px;list-style:none;font-size:12px;line-height:1.4">${todoL.join('')}</ul>` : `<div style="font-size:12px;color:#1b7a3a;font-weight:700">All requirements completed. Congratulations!</div>`}</div></div></div>`;
+  }).join('');
+  const el = document.createElement('div');
+  el.style.cssText = `position:fixed;left:-20000px;top:0;width:1100px;background:#fff;color:${CPDF.text};font-family:"Segoe UI",Tahoma,Arial,sans-serif;padding:0 10px 10px;box-sizing:border-box`;
+  el.innerHTML = `
+    <div class="cp-block" style="background:linear-gradient(110deg,${CPDF.navy},${CPDF.primary});color:#fff;border-radius:12px;padding:20px 24px;margin:0 0 16px;display:flex;justify-content:space-between;align-items:center">
+      <div><div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;opacity:.85">Ajman University \u00b7 Teaching &amp; Learning Center</div><div style="font-size:26px;font-weight:800;margin-top:4px">New Faculty Progress Report</div></div>
+      <div style="text-align:right"><div style="font-size:20px;font-weight:700">${esc(college)}</div><div style="font-size:13px;opacity:.9;margin-top:3px">Complete by ${NF_DEADLINE_TEXT} \u00b7 ${esc(genDate())}</div></div></div>
+    <div class="cp-block" style="display:flex;gap:12px;margin:0 0 16px">
+      ${cpdfKpi('New Faculty', entries.length, 'In this college', '#fff', CPDF.navy).replace('border:1px solid rgba(0,0,0,.08)', `border:2px solid ${CPDF.primary}`)}
+      ${cpdfKpi('Completed All', nDone, `of ${entries.length} faculty`, '#e9f6ee', '#1b7a3a')}
+      ${cpdfKpi('In Progress', nProg, 'started, not finished', '#e8f3fb', CPDF.navy)}
+      ${cpdfKpi('Not Started', nNot, 'nothing completed yet', '#f3f6f9', '#465868')}</div>
+    <div class="cp-block" style="background:#f3f6f9;border:1px solid ${CPDF.line};border-radius:8px;padding:12px 16px;margin:0 0 16px;font-size:12.5px;line-height:1.55"><b style="color:${CPDF.navy}">Programme requirements</b> (all to be completed on or before ${NF_DEADLINE_TEXT}): Essentials of Moodle Certification (EMC 1 to EMC 5), DEC Certificate in AI for Higher Education, Nearpod Essentials, The Heart of Teaching, The Scalable Blueprint, and Peer Observation for Development.</div>
+    ${cpdfSection('Programme Overview', matrix)}
+    <div class="cp-block" style="margin:6px 0 10px"><h2 style="margin:0;font-size:17px;color:${CPDF.navy};border-left:5px solid ${CPDF.accent};padding-left:9px">Individual Progress</h2></div>
+    ${indiv}
+    <div class="cp-block" style="background:#e8f3fb;border:1px solid ${CPDF.accent};border-left:6px solid ${CPDF.primary};border-radius:8px;padding:14px 16px;margin:0"><div style="font-weight:800;color:${CPDF.navy};font-size:14px;margin-bottom:4px">Need assistance?</div><div style="font-size:13px;line-height:1.55">Completion is read from the Moodle badge records. If an activity you have completed is not shown, or you need help with any requirement, please contact the Teaching &amp; Learning Center.</div></div>`;
+  return el;
+}
+async function exportNewFacultyPdfs() {
+  if (!S.loaded) { setStatus('Load the badge report first.', true); return; }
+  if (!window.html2canvas || !window.jspdf) { setStatus('The PDF libraries did not load.', true); return; }
+  setStatus('Building the new faculty reports...');
+  const roster = newFacultyRoster(); const missing = roster.filter(e => e.unmatched).map(e => e.rosterName);
+  const groups = new Map(); roster.filter(e => !e.unmatched).forEach(e => { if (!groups.has(e.college)) groups.set(e.college, []); groups.get(e.college).push(e); });
+  let names = Array.from(groups.keys()).sort();
+  if (S.filters.college !== 'all') names = names.filter(c => c === S.filters.college);
+  if (!names.length) { setStatus('No new faculty were found for this selection.', true); return; }
+  const files = [];
+  for (const c of names) {
+    const el = nfCollegeElement(c, groups.get(c).sort((a, b) => a.name.localeCompare(b.name))); document.body.appendChild(el);
+    try { await Promise.all(Array.from(el.querySelectorAll('img')).map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; })));
+      const doc = await nfElementToPdf(el, 'New Faculty Progress Report', c); files.push({ name: 'New-Faculty-Report-' + c.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.pdf', data: new Uint8Array(doc.output('arraybuffer')) });
+    } finally { el.remove(); }
+  }
+  if (files.length === 1) downloadBlob(new Blob([files[0].data], { type: 'application/pdf' }), files[0].name);
+  else downloadBlob(zipStore(files), 'New-Faculty-Reports-' + fileStamp() + '.zip');
+  setStatus(`New faculty reports ready: ${files.length} college${files.length === 1 ? '' : 's'}, ${roster.length - missing.length} faculty.` + (missing.length ? ` Not found in any report: ${missing.join(', ')}.` : ''));
+}
+
+/* ==========================================================================
+   COLLEGE COMPARISON REPORTS (bottom of the College view). Always across ALL colleges, whatever the College filter says.
+   Completion = Bronze or Silver achievers as a share of eligible faculty (new faculty are not eligible for Bronze, so they
+   are listed but left out of the percentage).
+   ========================================================================== */
+function compareData() {
+  const rows = groupBy(S.analyses.filter(a => /^college of /i.test(a.p.college || '')), a => a.p.college).map(g => {
+    const newF = g.items.filter(a => a.p.newFaculty).length;
+    const eligible = g.n - newF;
+    const done = g.tiers.bronze + g.tiers.silver;
+    const notYet = Math.max(0, eligible - done);
+    return { name: g.name, total: g.n, newF, eligible, bronze: g.tiers.bronze, silver: g.tiers.silver, done, notYet, pct: eligible ? done / eligible * 100 : 0, silverPct: eligible ? g.tiers.silver / eligible * 100 : 0 };
+  }).sort((x, y) => y.pct - x.pct || x.name.localeCompare(y.name));
+  const sum = k => rows.reduce((t, r) => t + r[k], 0);
+  const tot = { name: 'All ' + rows.length + ' colleges', total: sum('total'), newF: sum('newF'), eligible: sum('eligible'), bronze: sum('bronze'), silver: sum('silver'), done: sum('done'), notYet: sum('notYet') };
+  tot.pct = tot.eligible ? tot.done / tot.eligible * 100 : 0; tot.silverPct = tot.eligible ? tot.silver / tot.eligible * 100 : 0;
+  return { rows, tot };
+}
+const cmpPct = v => (Math.round(v * 10) / 10).toFixed(1) + '%';
+const CMP_REPORTS = {
+  comp: { title: 'PD completion comparison across colleges', file: 'College-PD-comparison',
+    note: 'Completed = Bronze or Silver. New faculty are not eligible for Bronze, so they are shown but left out of the percentage.',
+    head: ['College', 'Faculty', 'New faculty', 'Eligible faculty', 'Bronze', 'Silver', 'Completed (Bronze + Silver)', 'Not yet completed', 'Completion %'],
+    row: r => [r.name, r.total, r.newF, r.eligible, r.bronze, r.silver, r.done, r.notYet, cmpPct(r.pct)] },
+  pct: { title: 'Percentage of PD completion by college', file: 'College-PD-completion-percentage', chart: true,
+    note: 'Completion % = (Bronze + Silver achievers) \u00f7 eligible faculty. New faculty are not counted.',
+    head: ['College', 'Eligible faculty', 'Completed', 'Completion %'],
+    row: r => [r.name, r.eligible, r.done, cmpPct(r.pct)] },
+  silver: { title: 'Silver achievers by college', file: 'College-Silver-achievers',
+    note: 'Share = Silver achievers \u00f7 eligible faculty in the college.',
+    head: ['College', 'Eligible faculty', 'Silver achievers', 'Share of eligible faculty'],
+    row: r => [r.name, r.eligible, r.silver, cmpPct(r.silverPct)],
+    sortKey: (x, y) => y.silver - x.silver || x.name.localeCompare(y.name) }
+};
+function cmpRows(id) { const d = compareData(), rep = CMP_REPORTS[id]; const rows = rep.sortKey ? d.rows.slice().sort(rep.sortKey) : d.rows; return { rows, tot: d.tot, body: rows.map(rep.row), totRow: rep.row(d.tot) }; }
+function cmpChartCfg(rows, P, forExport) {
+  return { type: 'bar', data: { labels: rows.map(r => forExport ? r.name : short(r.name, 30)), datasets: [{ label: 'Completion %', data: rows.map(r => +r.pct.toFixed(1)), backgroundColor: P.primary }] },
+    options: baseOptions(P, { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: Object.assign(axes(P).x, { max: 100, title: { display: true, text: '% of eligible faculty', color: P.muted } }), y: axes(P).y } }) };
+}
+function comparisonSectionHtml() {
+  const card = id => {
+    const rep = CMP_REPORTS[id], d = cmpRows(id);
+    return `<div class="card cmp-card"><div class="cmp-head"><h3>${esc(rep.title)}</h3><div class="actions no-print">
+        <button class="btn btn-primary" type="button" data-act="cmp-pdf-${id}">Export PDF</button><button class="btn" type="button" data-act="cmp-xlsx-${id}">Export Excel</button></div></div>
+      <p class="small muted">${esc(rep.note)}</p>
+      ${rep.chart ? `<div class="chart-box" style="height:${Math.max(220, d.rows.length * 34 + 70)}px"><canvas id="ch-cmp-${id}" role="img" aria-label="Completion percentage by college"></canvas></div>` : ''}
+      ${table(rep.head.map((h, i) => ({ h, num: i > 0 })), d.body.concat([d.totRow]).map((r, i, a) => r.map(c => i === a.length - 1 ? '<b>' + esc(c) + '</b>' : esc(c))))}</div>`;
+  };
+  return `<h2 class="section-title">College comparison reports</h2>
+    <p class="small muted">These reports compare the colleges (units that are not colleges, such as the Teaching & Learning Center, are left out) and do not change with the College filter.</p>
+    <div class="grid" style="grid-template-columns:1fr;gap:16px">${card('comp')}${card('pct')}${card('silver')}</div>`;
+}
+function drawComparisonCharts() {
+  if (typeof Chart === 'undefined') return;
+  const el = document.getElementById('ch-cmp-pct'); if (!el) return;
+  if (S.charts['ch-cmp-pct']) S.charts['ch-cmp-pct'].destroy();
+  S.charts['ch-cmp-pct'] = new Chart(el, finalizeCfg(cmpChartCfg(cmpRows('pct').rows, palette(false), false), false));
+}
+function exportComparisonXlsx(id) {
+  const rep = CMP_REPORTS[id], d = cmpRows(id); const wb = XLSX.utils.book_new();
+  const aoa = [[rep.title], ['Report generated', genDate()], ['Year', yearText()], [rep.note], [], rep.head].concat(d.body).concat([d.totRow]);
+  const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = rep.head.map((h, i) => ({ wch: i ? Math.max(14, h.length + 2) : 44 }));
+  XLSX.utils.book_append_sheet(wb, ws, 'Comparison'); XLSX.writeFile(wb, rep.file + '-' + fileStamp() + '.xlsx');
+  setStatus(rep.title + ' downloaded as Excel.');
+}
+async function exportComparisonPdf(id) {
+  const rep = CMP_REPORTS[id], d = cmpRows(id);
+  const el = document.createElement('div');
+  el.style.cssText = `position:fixed;left:-20000px;top:0;width:1100px;background:#fff;color:${CPDF.text};font-family:"Segoe UI",Tahoma,Arial,sans-serif;padding:0 10px 10px;box-sizing:border-box`;
+  const bodyRows = d.body.concat([d.totRow]).map((r, i, a) => r.map((c, j) => i === a.length - 1 ? `<b>${esc(c)}</b>` : esc(c)));
+  const chart = rep.chart ? `<div class="cp-block" style="margin:0 0 16px"><img src="${chartToImage(cmpChartCfg(d.rows, palette(true), true), 1000, Math.max(260, d.rows.length * 40 + 80))}" style="width:100%;display:block;border:1px solid ${CPDF.line};border-radius:8px"></div>` : '';
+  el.innerHTML = `
+    <div class="cp-block" style="background:linear-gradient(110deg,${CPDF.navy},${CPDF.primary});color:#fff;border-radius:12px;padding:20px 24px;margin:0 0 16px;display:flex;justify-content:space-between;align-items:center">
+      <div><div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;opacity:.85">Ajman University \u00b7 Teaching &amp; Learning Center</div><div style="font-size:24px;font-weight:800;margin-top:4px">${esc(rep.title)}</div></div>
+      <div style="text-align:right"><div style="font-size:16px;font-weight:700">${esc(yearText())}</div><div style="font-size:13px;opacity:.9;margin-top:3px">${esc(genDate())}</div></div></div>
+    <div class="cp-block" style="font-size:12px;color:${CPDF.muted};background:${CPDF.soft};border:1px solid ${CPDF.line};border-radius:8px;padding:9px 12px;margin:0 0 16px">${esc(rep.note)}</div>
+    ${chart}
+    <div class="cp-block" style="margin:0 0 16px">${cpdfTable(rep.head, bodyRows, { firstW: rep.head.length > 5 ? 22 : 34 })}</div>`;
+  document.body.appendChild(el);
+  try {
+    await Promise.all(Array.from(el.querySelectorAll('img')).map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; })));
+    const doc = await nfElementToPdf(el, rep.title, 'All colleges');
+    doc.save(rep.file + '-' + fileStamp() + '.pdf');
+  } finally { el.remove(); }
+  setStatus(rep.title + ' downloaded as PDF.');
+}
 function exportSilverAchieversXlsx() {
   const col = S.filters.college;
   const list = S.analyses.filter(a => a.silver.earned && (col === 'all' || a.p.college === col))
@@ -1902,7 +2172,7 @@ function parseAttendanceReport(raw) {
   const col = (...n) => n.map(x => lk[x]).find(Boolean);
   const cE = col('email address', 'email'), cC = col('college'), cN = col('course full name', 'course name'), cCat = col('category name', 'category'),
     cSes = col('session date'), cSt = col('user session status', 'status'), cStart = col('course start date', 'start date'),
-    cShort = col('course short name with link', 'course short name');
+    cShort = col('course short name with link', 'course short name'), cFull = col('full name with link', 'full name', 'name');
   if (!cE || !cSes) throw new Error('The attendance report needs "Email address" and "Session date" columns. Found: ' + Object.keys(raw[0]).join(', '));
   const seen = new Set(); const rows = []; let skipped = 0;
   raw.forEach(r => {
@@ -1913,7 +2183,7 @@ function parseAttendanceReport(raw) {
     const course = String(cN ? r[cN] : '').replace(/\s+/g, ' ').trim();
     const key = email + '|' + String(cShort ? r[cShort] : course).trim().toLowerCase() + '|' + (session ? session.getTime() : '');
     if (seen.has(key)) return; seen.add(key);
-    rows.push({ email, college: String(cC ? r[cC] : '').trim(), collegeClean: cleanCollege(cC ? r[cC] : ''), course, category: String(cCat ? r[cCat] : '').trim(), short: String(cShort ? r[cShort] : '').trim(), session, start });
+    rows.push({ email, name: String(cFull ? r[cFull] : '').trim(), college: String(cC ? r[cC] : '').trim(), collegeClean: cleanCollege(cC ? r[cC] : ''), course, category: String(cCat ? r[cCat] : '').trim(), short: String(cShort ? r[cShort] : '').trim(), session, start });
   });
   if (!rows.length) throw new Error('No attended sessions (status P) were found in this file.');
   const byEmail = new Map(); rows.forEach(r => { if (!byEmail.has(r.email)) byEmail.set(r.email, []); byEmail.get(r.email).push(r); });
@@ -1996,6 +2266,9 @@ function runAction(act) {
     else if (act === 'college-email') showBulkDialog();
     else if (act === 'bronze-xlsx') exportBronzeAchieversXlsx();
     else if (act === 'portal-build') buildFacultyPortal();
+    else if (act === 'nf-pdf') exportNewFacultyPdfs();
+    else if (act.startsWith('cmp-xlsx-')) exportComparisonXlsx(act.slice(9));
+    else if (act.startsWith('cmp-pdf-')) exportComparisonPdf(act.slice(8)).catch(e => setStatus('Could not create the PDF. ' + e.message, true));
     else if (act === 'silver-xlsx') exportSilverAchieversXlsx();
     else if (act === 'college-records') exportFacultyRecords();
   } catch (e) { console.error(e); setStatus('Export failed. ' + e.message, true); }

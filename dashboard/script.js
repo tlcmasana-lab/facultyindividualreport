@@ -107,7 +107,8 @@ const SERIES_THEME_BADGES = {
   'self-paced courses - assessment & feedback for learning': 'AF',
   'inclusive teaching and learner support': 'IT',
   'digital pedagogy & information literacy in teaching': 'DP',
-  'reflective practice, innovation and professional growth': 'RP'
+  'reflective practice, innovation and professional growth': 'RP',
+  'reflective practice, innovation and professional growth - instructor approved': 'RP'
 };
 const HEART_RE = /heart of teaching/;   // see the Heart of Teaching note under SESSION_WEIGHT
 function setCatalog(list) {
@@ -208,6 +209,9 @@ function safeStore(k, v) { try { if (v === undefined) return localStorage.getIte
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 function tidyName(n) {
+  const base = String(n || '').replace(/[–—]/g, '-').replace(/®/g, '').replace(/\s+/g, ' ').trim();
+  // Reflective Practice, Innovation and Professional Growth: the Instructor Approved badge is a SEPARATE badge from the submission badge.
+  if (/^reflective practice, innovation (and|&) professional growth\s*-\s*instructor approved( badge)?$/i.test(base)) return 'Reflective Practice, Innovation and Professional Growth - Instructor Approved';
   return String(n || '').replace(/[–—]/g, '-').replace(/®/g, '').replace(/\s+/g, ' ')
     .replace(/\s*-\s*Instructor Approved$/i, '')
     .replace(/^copy of\s+(the heart of teaching.*)$/i, '$1 - Bonus Badge')   // Moodle names the bonus badge "Copy of The Heart of Teaching"

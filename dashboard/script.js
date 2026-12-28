@@ -391,7 +391,13 @@ function buildModel(rows) {
   S.loaded = true;
 }
 
+/* Courses placed in a theme by the TLC before they appear in a Course Report. A category from the Course Report always wins:
+   these entries are used only while the loaded Course Report has no theme for the badge. */
+const MANUAL_THEME = {
+  'ai driven strategies for personalized, engaging, and inclusive online course design in higher education': 'LD'
+};
 function applyThemeMap() {
+  Object.keys(MANUAL_THEME).forEach(k => { if (!S.themeMap[k]) S.themeMap[k] = MANUAL_THEME[k]; });
   S.catalog.forEach(c => { if (HEART_RE.test(c.key)) S.themeMap[c.key] = 'IT'; });   // main and Bonus Badge of The Heart of Teaching
   S.catalog.forEach(c => { c.theme = S.themeMap[c.key] || null; });
   const un = new Map();
@@ -912,6 +918,9 @@ function renderCollege() {
       <button class="btn" type="button" data-act="college-email" title="Email each faculty member in this list their own PD report (PDF attached) from your Outlook account.">Email reports to this list</button>
       <button class="btn" type="button" data-act="nf-pdf" title="One PDF per college for new faculty: what each person has completed and what is still pending (ZIP when All colleges is selected).">New faculty reports (PDF)</button>
       <button class="btn" type="button" data-act="portal-build" title="Creates one HTML page for faculty: they type their own email address and see only their own missing requirements or completion message. Publish the file once (for example on a Moodle page or SharePoint).">Create faculty self-service page</button>
+      <button class="btn" type="button" data-act="ctb-xlsx" title="Excel list of faculty who are only 1 or 2 badges away from Bronze, with what each still needs. Follows the College filter.">Close to Bronze (Excel)</button>
+      <button class="btn" type="button" data-act="ctb-pdf" title="PDF of faculty who are only 1 or 2 badges away from Bronze, grouped by college. Follows the College filter.">Close to Bronze (PDF)</button>
+      <button class="btn" type="button" data-act="ctb-email" title="Email drafts (one per person, ready to open in Outlook) telling each faculty member who is 1 or 2 badges from Bronze what they still need. Nothing is sent automatically.">Close to Bronze (email drafts)</button>
       <button class="btn" type="button" data-act="silver-xlsx" title="Excel list of Silver achievers: name, email, college, Silver badge, the course it came from, award date and Bronze route. Follows the College filter.">Silver achievers (Excel)</button>
       <button class="btn" type="button" data-act="bronze-xlsx" title="Excel list of Bronze achievers: name, email, college, badges, and whether Bronze came from EMC 1-5 or 6 + 1. Follows the College filter.">Bronze achievers (Excel)</button>
       <button class="btn" type="button" data-act="college-records" title="One JSON file with every faculty record, for the AWS faculty portal (each person sees only their own).">Export faculty records (AWS)</button>
@@ -2011,6 +2020,107 @@ async function exportComparisonPdf(id) {
   } finally { el.remove(); }
   setStatus(rep.title + ' downloaded as PDF.');
 }
+
+/* ==========================================================================
+   CLOSE TO BRONZE: faculty who are only 1 or 2 badges away. "Away" = the fewest badges still needed, by either route:
+   6 + 1 route: 7 points (2 + 2 + 2 themes + 1 Discipline Specific Certificate) minus the points already earned;
+   EMC route: 5 minus the EMC 1-5 badges already earned (only when at least one is held).
+   New faculty (not eligible) and people who already hold Bronze or Silver are left out.
+   ========================================================================== */
+function closeToBronzeList() {
+  const col = S.filters.college;
+  const kname = k => { const c = S.catalog && S.catalog.get(k); return c ? c.name : k; };
+  const out = [];
+  S.analyses.forEach(a => {
+    if (col !== 'all' && a.p.college !== col) return;
+    if (a.p.newFaculty || a.bronze.earned || a.silver.earned) return;
+    const awayStd = BRONZE_NEED - a.bronze.totalBronzeProgress;
+    const awayEmc = a.silver.emcHave > 0 ? EMC_KEYS.length - a.silver.emcHave : Infinity;
+    const away = Math.min(awayStd, awayEmc);
+    if (away < 1 || away > 2) return;
+    const viaEmc = awayEmc < awayStd;
+    const done = a.themes.filter(t => t.count > 0).map(t => t.short + ' ' + Math.min(t.count, RULES.bronzeSessionsPerTheme) + '/' + RULES.bronzeSessionsPerTheme).concat(a.bronze.hasDisciplineBadge ? ['Discipline Specific Certificate'] : []).join('; ');
+    const need = viaEmc ? 'Complete EMC 1-5: ' + a.silver.emcMissing.map(kname).join('; ') : a.bronze.missing.join('; ');
+    out.push({ a, away, route: viaEmc ? 'EMC 1-5 route' : '6 + 1 route', done, need, name: a.p.name, email: a.p.email, college: a.p.college });
+  });
+  return out.sort((x, y) => String(x.college).localeCompare(String(y.college)) || x.away - y.away || String(x.name).localeCompare(String(y.name)));
+}
+function exportCloseToBronzeXlsx() {
+  const list = closeToBronzeList(), col = S.filters.college;
+  const head = ['No.', 'Name', 'Email', 'College', 'Badges still needed', 'Route', 'Progress so far', 'What is still needed'];
+  const rows = l => l.map((r, i) => [i + 1, r.name, r.email, r.college, r.away, r.route, r.done, r.need]);
+  const colleges = groupBy(list.map(r => r.a), a => a.p.college).map(g => [g.name, g.items.filter(a => list.find(r => r.a === a).away === 1).length, g.items.filter(a => list.find(r => r.a === a).away === 2).length, g.n]).sort((x, y) => y[3] - x[3]);
+  const wb = XLSX.utils.book_new();
+  const add = (n, aoa, w) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, n); };
+  const w = [6, 34, 32, 42, 12, 16, 46, 100];
+  add('Summary', [['Measure', 'Value'], ['Report', 'Faculty close to Bronze Tier'], ['Report generated', genDate()], ['Year', yearText()], ['College filter', col === 'all' ? 'All colleges' : col],
+    ['1 badge away', list.filter(r => r.away === 1).length], ['2 badges away', list.filter(r => r.away === 2).length], ['Total', list.length],
+    ['Rule', 'Badges still needed = the fewest badges left to reach Bronze by either route (6 + 1, or EMC 1-5). New faculty and faculty who already hold Bronze or Silver are not listed.']], [24, 110]);
+  add('All close to Bronze', [head].concat(rows(list)), w);
+  add('1 badge away', [head].concat(rows(list.filter(r => r.away === 1))), w);
+  add('2 badges away', [head].concat(rows(list.filter(r => r.away === 2))), w);
+  add('By college', [['College', '1 badge away', '2 badges away', 'Total']].concat(colleges), [44, 14, 14, 10]);
+  XLSX.writeFile(wb, 'Close-to-Bronze-' + fileStamp() + '.xlsx');
+  setStatus('Close to Bronze report downloaded: ' + list.length + ' faculty.');
+}
+async function exportCloseToBronzePdf() {
+  const list = closeToBronzeList(), col = S.filters.college;
+  if (!list.length) { setStatus('No faculty are 1 or 2 badges away from Bronze in this selection.'); return; }
+  setStatus('Building the Close to Bronze report\u2026');
+  const el = document.createElement('div');
+  el.style.cssText = `position:fixed;left:-20000px;top:0;width:1100px;background:#fff;color:${CPDF.text};font-family:"Segoe UI",Tahoma,Arial,sans-serif;padding:0 10px 10px;box-sizing:border-box`;
+  const n1 = list.filter(r => r.away === 1).length, n2 = list.length - n1;
+  const by = new Map(); list.forEach(r => { if (!by.has(r.college)) by.set(r.college, []); by.get(r.college).push(r); });
+  const chip = n => `<span style="display:inline-block;white-space:nowrap;text-align:center;padding:3px 9px;border-radius:999px;font-weight:700;font-size:11.5px;background:${n === 1 ? '#dff3e4' : '#fdf0d5'};color:${n === 1 ? '#1d6b34' : '#8a5a00'}">${n} badge${n > 1 ? 's' : ''} away</span>`;
+  const blocks = Array.from(by.entries()).map(([c, rows]) => `
+    <div class="cp-block" style="margin:0 0 6px"><h2 style="margin:6px 0 8px;font-size:16px;color:${CPDF.navy};border-left:5px solid ${CPDF.accent};padding-left:9px">${esc(c)} <span style="font-weight:500;color:${CPDF.muted};font-size:13px">\u00b7 ${rows.length} faculty</span></h2></div>
+    ${rows.map(r => `<div class="nf-row" style="border:1px solid ${CPDF.line};border-radius:8px;padding:9px 12px;margin:0 0 7px;display:flex;gap:14px;align-items:flex-start;font-size:12.5px;line-height:1.45">
+      <div style="width:210px;flex:none"><div style="font-weight:700;color:${CPDF.navy}">${esc(latinOnly(r.name) || r.name)}</div><div style="color:${CPDF.muted};font-size:11.5px">${esc(r.email)}</div></div>
+      <div style="width:112px;flex:none">${chip(r.away)}</div>
+      <div style="flex:1"><div style="color:${CPDF.muted}"><b>Done:</b> ${esc(r.done || 'No badges counted yet')}</div><div><b>Still needed:</b> ${esc(r.need)}</div></div></div>`).join('')}`).join('');
+  el.innerHTML = `
+    <div class="cp-block" style="background:linear-gradient(110deg,${CPDF.navy},${CPDF.primary});color:#fff;border-radius:12px;padding:20px 24px;margin:0 0 16px;display:flex;justify-content:space-between;align-items:center">
+      <div><div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;opacity:.85">Ajman University \u00b7 Teaching &amp; Learning Center</div><div style="font-size:24px;font-weight:800;margin-top:4px">Faculty close to Bronze Tier</div></div>
+      <div style="text-align:right"><div style="font-size:16px;font-weight:700">${esc(yearText())}</div><div style="font-size:13px;opacity:.9;margin-top:3px">${esc(genDate())}</div></div></div>
+    <div class="cp-block" style="display:flex;gap:12px;margin:0 0 14px">${cpdfKpi('1 badge away', n1, 'one more badge to reach Bronze', '#e8f6ec', '#1d6b34')}${cpdfKpi('2 badges away', n2, 'two more badges to reach Bronze', '#fdf3dd', '#8a5a00')}${cpdfKpi('Total', list.length, col === 'all' ? 'all colleges' : col, '#eaf1f8', CPDF.navy)}</div>
+    <div class="cp-block" style="font-size:12px;color:${CPDF.muted};background:${CPDF.soft};border:1px solid ${CPDF.line};border-radius:8px;padding:9px 12px;margin:0 0 14px">These faculty members are close to Bronze Tier. Completing the badges listed below will finish the requirement. New faculty and faculty who already hold Bronze or Silver are not listed.</div>
+    ${blocks}`;
+  document.body.appendChild(el);
+  try { const doc = await nfElementToPdf(el, 'Faculty close to Bronze Tier', col === 'all' ? 'All colleges' : col); doc.save('Close-to-Bronze-' + fileStamp() + '.pdf'); } finally { el.remove(); }
+  setStatus('Close to Bronze report downloaded: ' + list.length + ' faculty.');
+}
+
+/* Email drafts for "Close to Bronze": a ZIP of ready-to-send draft files (.eml, one per person, opened by Outlook as an unsent
+   message with To, Cc, Subject and text filled in) plus a CSV of the same content for a mail merge. Nothing is sent from here. */
+function ctbEmail(r) {
+  const nm = latinOnly(r.name) || r.name;
+  const items = (r.route === 'EMC 1-5 route' ? r.a.silver.emcMissing.map(k => { const c = S.catalog && S.catalog.get(k); return c ? c.name : k; }) : r.need.split('; ')).filter(Boolean);
+  const subject = r.away === 1 ? 'You are 1 badge away from Bronze Tier' : 'You are 2 badges away from Bronze Tier';
+  const lines = ['Dear ' + nm + ',', '',
+    'Thank you for your engagement with the AU Faculty Professional Development Framework. You are close to earning Bronze Tier: you need only ' + (r.away === 1 ? '1 more badge' : '2 more badges') + '.', '',
+    'What you have completed so far:', r.done ? r.done.split('; ').map(x => '  - ' + x).join('\n') : '  - No badges counted yet', '',
+    r.route === 'EMC 1-5 route' ? 'What is still needed (Essentials of Moodle Certification, EMC 1-5):' : 'What is still needed:', items.map(x => '  - ' + x).join('\n'), '',
+    'We encourage you to complete these soon so that your Bronze Tier is confirmed.', '',
+    'If you need any assistance, please reply to this email.', '', 'Kind regards,', 'Teaching & Learning Center', 'Ajman University'];
+  return { subject, body: lines.join('\n') };
+}
+function exportCloseToBronzeEmails() {
+  const list = closeToBronzeList();
+  if (!list.length) { setStatus('No faculty are 1 or 2 badges away from Bronze in this selection.'); return; }
+  const enc = new TextEncoder(), files = [], csv = [['Name', 'Email', 'College', 'Badges still needed', 'Subject', 'Message']];
+  list.forEach((r, i) => {
+    const m = ctbEmail(r);
+    const eml = ['X-Unsent: 1', 'To: ' + r.email, 'Cc: ' + EMAIL_CC, 'Subject: =?UTF-8?B?' + utf8b64(m.subject) + '?=', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', wrap64(utf8b64(m.body.replace(/\n/g, '\r\n'))), ''].join('\r\n');
+    const safe = (r.email.split('@')[0] || 'faculty').replace(/[^a-z0-9._-]/gi, '_');
+    files.push({ name: String(i + 1).padStart(3, '0') + '-' + safe + '.eml', data: enc.encode(eml) });
+    csv.push([r.name, r.email, r.college, r.away, m.subject, m.body]);
+  });
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  files.push({ name: '_Mail-merge.csv', data: enc.encode('\ufeff' + csv.map(row => row.map(q).join(',')).join('\r\n')) });
+  files.push({ name: '_READ-ME.txt', data: enc.encode('Each .eml file is an unsent email draft for one faculty member (To, Cc ' + EMAIL_CC + ', Subject and message filled in).\r\nDouble-click a file to open it in Outlook, check it and press Send. The drafts are not sent automatically.\r\n_Mail-merge.csv has the same content for a Word / Outlook mail merge.\r\n') });
+  downloadBlob(zipStore(files), 'Close-to-Bronze-Emails-' + fileStamp() + '.zip');
+  setStatus('Email drafts created for ' + list.length + ' faculty. Open the ZIP, then double-click a .eml file to review and send it from Outlook.');
+}
 function exportSilverAchieversXlsx() {
   const col = S.filters.college;
   const list = S.analyses.filter(a => a.silver.earned && (col === 'all' || a.p.college === col))
@@ -2271,6 +2381,9 @@ function runAction(act) {
     else if (act === 'bronze-xlsx') exportBronzeAchieversXlsx();
     else if (act === 'portal-build') buildFacultyPortal();
     else if (act === 'nf-pdf') exportNewFacultyPdfs();
+    else if (act === 'ctb-xlsx') exportCloseToBronzeXlsx();
+    else if (act === 'ctb-email') exportCloseToBronzeEmails();
+    else if (act === 'ctb-pdf') exportCloseToBronzePdf().catch(e => setStatus('Could not create the PDF. ' + e.message, true));
     else if (act.startsWith('cmp-xlsx-')) exportComparisonXlsx(act.slice(9));
     else if (act.startsWith('cmp-pdf-')) exportComparisonPdf(act.slice(8)).catch(e => setStatus('Could not create the PDF. ' + e.message, true));
     else if (act === 'silver-xlsx') exportSilverAchieversXlsx();

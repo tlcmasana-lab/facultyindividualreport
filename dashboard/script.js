@@ -1761,10 +1761,10 @@ function show(r){
   if(r.kind==='nf'){showNF(r);return}
   var h='',nm=esc(r.name);
   if(r.tier==='silver')h+='<div class="banner b-silver"><b>Congratulations, '+nm+'!</b><br>You have achieved the <b>Silver Tier</b> of the AU Faculty Professional Development Framework. Thank you for your commitment to teaching and learning.</div>';
-  else if(r.tier==='bronze')h+='<div class="banner b-bronze"><b>Congratulations, '+nm+'!</b><br>You have achieved the <b>Bronze Tier</b> of the AU Faculty Professional Development Framework'+(r.via==='emc'?', by completing all five Essentials of Moodle Certificate courses':'')+'. To continue towards Silver Tier, please submit an application example with a reflective statement to the Teaching &amp; Learning Center.</div>';
+  else if(r.tier==='bronze')h+='<div class="banner b-bronze"><b>Congratulations, '+nm+'!</b><br>You have achieved the Bronze Tier of the AU Faculty Professional Development Framework'+(r.via==='emc'?', by completing all five Essentials of Moodle Certificate courses':'')+', so you are <b>eligible for Silver Tier</b>. Your Silver Tier information is below.</div>';
   else if(r.newFaculty)h+='<div class="banner b-new"><b>Hello '+nm+',</b><br>As a new faculty member you are not eligible for Bronze Tier. Your professional development activity is shown below.</div>';
   else h+='<div class="banner b-prog"><b>Hello '+nm+',</b><br>You have not yet met all Bronze Tier requirements. Here is what is still needed.</div>';
-  if(r.tier!=='silver'&&!r.newFaculty){
+  if(r.tier!=='silver'&&!r.newFaculty&&!r.bronzeEarned){
     var pct=Math.round(parseInt(r.progress,10)/r.need*100);
     h+='<div class="card"><h2>Bronze Tier progress</h2><div><b>'+esc(r.progress)+'</b> &nbsp;<span class="muted">('+esc(r.breakdown)+': six badges from three themes, plus the Discipline Specific Certificate)</span></div><div class="bar"><i style="width:'+Math.min(100,pct)+'%"></i></div></div>';
     h+='<div class="card"><h2>Themes</h2><table><tr><th>Theme</th><th>Badges (minimum 2)</th><th>Status</th></tr>'+r.themes.map(function(t){return '<tr><td>'+esc(t.name)+'</td><td>'+t.count+' of '+t.need+'</td><td class="'+(t.done?'ok':'todo')+'">'+(t.done?'Complete':'Not complete')+'</td></tr>'}).join('')+'</table></div>';
@@ -1774,6 +1774,20 @@ function show(r){
     if(!r.bronzeEarned&&!r.newFaculty){
       h+='<div class="card"><h2>What you still need for Bronze Tier</h2>'+(r.missing.length?'<ul>'+r.missing.map(function(m){return '<li>'+esc(m)+'</li>'}).join('')+'</ul>':'<p>Nothing outstanding.</p>')+'</div>';
     }
+  }
+  if(!r.newFaculty){
+    var sv='<div class="card"><h2>Silver Tier</h2>';
+    if(r.tier==='silver'){
+      sv+='<p style="margin:0 0 6px"><span class="ok"><b>Achieved</b></span></p>'+(r.awards.length?'<ul>'+r.awards.map(function(b){return '<li>'+esc(b)+'</li>'}).join('')+'</ul>':'<p>Your Silver Tier badge has been awarded.</p>');
+    }else if(r.bronzeEarned){
+      sv+='<p style="margin:0 0 8px"><span class="todo"><b>Not yet achieved</b></span> &middot; <span class="ok"><b>You are eligible to apply</b></span></p>'
+        +'<p style="margin:0 0 4px"><b>What Silver Tier means</b></p><p style="margin:0 0 10px">Silver Tier (Application) recognises that you have applied what you learned in your own teaching. It is voluntary and builds on your Bronze Tier.</p>'
+        +'<p style="margin:0 0 4px"><b>What you need to do</b></p><ol style="margin:0 0 10px;padding-left:20px"><li>Bronze Tier requirements: <span class="ok"><b>met</b></span>.</li><li>Show how you applied your PD learning in at least one course, through one of these:<ul><li>a revised learning activity,</li><li>a redesigned assessment, or</li><li>an enhanced Moodle course component.</li></ul></li><li>Submit one short reflective statement describing the change and its impact.</li><li>Send your application example and reflective statement to the Teaching &amp; Learning Center. The Silver Tier badge is awarded after review.</li></ol>'
+        +'<p style="margin:0 0 4px"><b>Automatic Silver recognition</b></p><p style="margin:0">Completing an AU-approved Structured Development Programme qualifies you for Silver Tier without an application: Advance HE Fellowship (D1-D2), Essentials of Moodle Certificate (all five EMC courses), AU LIFT, or NearPod Educator.'+(r.via==='emc'?' You have completed all five EMC courses, so please contact the Teaching &amp; Learning Center to have your Silver Tier badge issued.':'')+'</p>';
+    }else{
+      sv+='<p style="margin:0 0 6px"><span class="todo"><b>Not yet achieved</b></span></p><p style="margin:0 0 4px"><b>What is needed:</b></p><ul><li>Complete the Bronze Tier requirements first (see above).</li><li>Then submit an application example and a reflective statement to the Teaching &amp; Learning Center. The Silver Tier badge is awarded after review.</li></ul>';
+    }
+    h+=sv+'</div>';
   }
   if(r.completed.length||r.awards.length){
     h+='<div class="card"><h2>Completed so far</h2>'+r.completed.map(function(c){return '<p style="margin:8px 0 2px"><b>'+esc(c.theme)+'</b></p><ul>'+c.badges.map(function(b){return '<li>'+esc(b)+'</li>'}).join('')+'</ul>'}).join('')+(r.awards.length?'<p style="margin:8px 0 2px"><b>Tier awards</b></p><ul>'+r.awards.map(function(b){return '<li>'+esc(b)+'</li>'}).join('')+'</ul>':'')+'</div>';

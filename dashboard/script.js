@@ -394,10 +394,11 @@ function buildModel(rows) {
 /* Courses placed in a theme by the TLC before they appear in a Course Report. A category from the Course Report always wins:
    these entries are used only while the loaded Course Report has no theme for the badge. */
 const MANUAL_THEME = {
-  'ai driven strategies for personalized, engaging, and inclusive online course design in higher education': 'LD'
+  'ai driven strategies for personalized, engaging, and inclusive online course design in higher education': 'LD',
+  'essential skills for your career development': 'RP'     // FutureLearn self-paced course; its Moodle badge carries the Reflective Practice design
 };
 function applyThemeMap() {
-  Object.keys(MANUAL_THEME).forEach(k => { if (!S.themeMap[k]) S.themeMap[k] = MANUAL_THEME[k]; });
+  Object.keys(MANUAL_THEME).forEach(k => { if (!THEMES.some(t => t.id === S.themeMap[k])) S.themeMap[k] = MANUAL_THEME[k]; });
   S.catalog.forEach(c => { if (HEART_RE.test(c.key)) S.themeMap[c.key] = 'IT'; });   // main and Bonus Badge of The Heart of Teaching
   S.catalog.forEach(c => { c.theme = S.themeMap[c.key] || null; });
   const un = new Map();
@@ -1683,6 +1684,8 @@ input[type=email],input[type=text]{width:100%;padding:12px 14px;font-size:16px;b
 input[type=email]:focus,input[type=text]:focus{outline:none;border-color:#0a5c8c}
 .btn{background:#0a5c8c;color:#fff;border:0;border-radius:9px;padding:12px 22px;font-size:15px;font-weight:700;cursor:pointer;margin-top:12px}
 .btn.alt{background:#fff;color:#0a5c8c;border:2px solid #0a5c8c}
+a.btn{display:inline-block;text-decoration:none}
+.cta{border-left:7px solid #0a5c8c}
 .msg{padding:12px 14px;border-radius:9px;margin-top:12px;font-size:14px}.err{background:#fdecea;border:1px solid #e6a39b}
 .banner{border-radius:12px;padding:16px 18px;margin-bottom:14px;font-size:15px;line-height:1.5}
 .b-bronze{background:#fbeede;border:1px solid #d9a46a;border-left:7px solid #b8692b}
@@ -1765,6 +1768,9 @@ function show(r){
     var pct=Math.round(parseInt(r.progress,10)/r.need*100);
     h+='<div class="card"><h2>Bronze Tier progress</h2><div><b>'+esc(r.progress)+'</b> &nbsp;<span class="muted">('+esc(r.breakdown)+': six badges from three themes, plus the Discipline Specific Certificate)</span></div><div class="bar"><i style="width:'+Math.min(100,pct)+'%"></i></div></div>';
     h+='<div class="card"><h2>Themes</h2><table><tr><th>Theme</th><th>Badges (minimum 2)</th><th>Status</th></tr>'+r.themes.map(function(t){return '<tr><td>'+esc(t.name)+'</td><td>'+t.count+' of '+t.need+'</td><td class="'+(t.done?'ok':'todo')+'">'+(t.done?'Complete':'Not complete')+'</td></tr>'}).join('')+'</table></div>';
+    if(!r.bronzeEarned&&!r.newFaculty&&!r.discipline){
+      h+='<div class="card cta"><h2>Submit your Discipline Specific Certificates</h2><p style="margin:0 0 8px">Your Discipline Specific Certificate submission has not been received yet. Please follow these steps:</p><ol style="margin:0 0 4px;padding-left:20px"><li>Click the button below to open the submission activity.</li><li>Click <b>Add entry</b>.</li><li>Enter your personal information.</li><li>Upload up to <b>5</b> certificates as <b>.jpg</b> files.</li><li>Save your entry.</li></ol><p class="muted" style="margin:8px 0 0">Review takes up to 2 working days after submission.</p><a class="btn" href="https://autlc.ajman.ac.ae/mod/data/view.php?id=2088" target="_blank" rel="noopener">Submit Discipline Specific Certificates &rarr;</a></div>';
+    }
     if(!r.bronzeEarned&&!r.newFaculty){
       h+='<div class="card"><h2>What you still need for Bronze Tier</h2>'+(r.missing.length?'<ul>'+r.missing.map(function(m){return '<li>'+esc(m)+'</li>'}).join('')+'</ul>':'<p>Nothing outstanding.</p>')+'</div>';
     }
